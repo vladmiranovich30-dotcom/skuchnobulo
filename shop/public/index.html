@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Магазин</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--tx:var(--tg-theme-text-color,#111);--hint:var(--tg-theme-hint-color,#707579);
+--btn:var(--tg-theme-button-color,#2481cc);--btx:var(--tg-theme-button-text-color,#fff);--sec:var(--tg-theme-secondary-bg-color,#f1f1f4)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding-bottom:90px}
+nav{display:flex;gap:6px;padding:10px;position:sticky;top:0;background:var(--bg);z-index:2;overflow-x:auto}
+nav button{flex:none;border:0;border-radius:20px;padding:8px 14px;background:var(--sec);color:var(--tx);font:inherit}
+nav button.on{background:var(--btn);color:var(--btx)}
+main{padding:0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.card{background:var(--sec);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.card img,.ph{width:100%;aspect-ratio:1;object-fit:cover;background:#0001}
+.card div.b{padding:10px;display:flex;flex-direction:column;gap:4px;flex:1}
+.card small{color:var(--hint)}.price{font-weight:700}
+button.p{border:0;border-radius:10px;padding:10px;background:var(--btn);color:var(--btx);font:inherit;cursor:pointer}
+button.g{border:0;border-radius:10px;padding:8px 12px;background:var(--bg);color:var(--tx);font:inherit}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #0001}.row .n{flex:1}
+.qty{display:flex;align-items:center;gap:8px}
+input,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #0002;background:var(--bg);color:var(--tx);font:inherit;margin:4px 0}
+label{display:block;margin-top:8px;color:var(--hint);font-size:14px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));background:var(--bg)}
+.bar button{width:100%;font-size:17px}.empty{color:var(--hint);text-align:center;padding:40px 0}
+.done{text-align:center;padding:50px 10px}.done b{font-size:44px;display:block;margin:8px 0}
+.err{color:#d33;padding:30px 0;text-align:center}
+</style>
+</head>
+<body>
+<nav id="nav"></nav><main id="app"></main><div class="bar" id="bar" hidden></div>
+<script>
+const tg = window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const $ = s => document.querySelector(s);
+const h = (t, a = {}, ...kids) => { const e = document.createElement(t);
+  for (const [k, v] of Object.entries(a)) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : k === 'class' ? e.className = v : v != null && e.setAttribute(k, v);
+  kids.flat().forEach(c => e.append(c?.nodeType ? c : String(c ?? ''))); return e; };
+const api = async (path, method = 'GET', body) => {
+  const r = await fetch('/api/' + path, { method, headers: { 'Content-Type': 'application/json', 'x-init-data': tg?.initData || '' }, body: body && JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Ошибка'); return j; };
+const money = n => new Intl.NumberFormat('ru-RU').format(n) + ' ₽';
+
+let S = { items: [], isAdmin: false, cart: {}, tab: 'shop', orders: [], edit: null, done: null };
+const cartLines = () => Object.entries(S.cart).map(([id, qty]) => ({ it: S.items.find(i => i.id === id), qty })).filter(l => l.it);
+const total = () => cartLines().reduce((s, l) => s + l.it.price * l.qty, 0);
+const count = () => cartLines().reduce((s, l) => s + l.qty, 0);
+const setQty = (id, d) => { const q = (S.cart[id] || 0) + d; q > 0 ? S.cart[id] = q : delete S.cart[id]; render(); };
+
+function nav() {
+  const tabs = [['shop', 'Каталог'], ['cart', 'Корзина' + (count() ? ` (${count()})` : '')]];
+  if (S.isAdmin) tabs.push(['items', 'Товары'], ['orders', 'Заказы']);
+  $('#nav').replaceChildren(...tabs.map(([k, t]) => h('button', { class: S.tab === k ? 'on' : '', onclick: async () => { S.tab = k; S.edit = null; S.done = null; if (k === 'orders') S.orders = await api('orders'); render(); } }, t)));
+}
+
+function shop() {
+  const list = S.items.filter(i => i.available);
+  if (!list.length) return h('div', { class: 'empty' }, 'Товаров пока нет');
+  return h('div', { class: 'grid' }, list.map(i => h('div', { class: 'card' },
+    i.image ? h('img', { src: i.image, alt: '' }) : h('div', { class: 'ph' }),
+    h('div', { class: 'b' }, h('b', {}, i.name), h('small', {}, i.description), h('span', { class: 'price' }, money(i.price)),
+      h('button', { class: 'p', style: 'margin-top:auto', onclick: () => { S.cart[i.id] = (S.cart[i.id] || 0) + 1; render(); tg?.HapticFeedback?.impactOccurred('light'); } }, S.cart[i.id] ? `В корзине: ${S.cart[i.id]}` : 'В корзину')))));
+}
+
+function cart() {
+  if (S.done) return h('div', { class: 'done' }, 'Заказ принят', h('b', {}, '№ ' + S.done.number), `Сумма: ${money(S.done.total)}`, h('p', { class: 'empty' }, 'Номер также отправлен вам в чат'));
+  const ls = cartLines(); if (!ls.length) return h('div', { class: 'empty' }, 'Корзина пуста');
+  return h('div', {}, ls.map(({ it, qty }) => h('div', { class: 'row' },
+    h('div', { class: 'n' }, h('b', {}, it.name), h('div', { class: 'price' }, money(it.price * qty))),
+    h('div', { class: 'qty' }, h('button', { class: 'g', onclick: () => setQty(it.id, -1) }, '−'), qty, h('button', { class: 'g', onclick: () => setQty(it.id, 1) }, '+')))),
+    h('label', {}, 'Телефон'), h('input', { id: 'phone', type: 'tel', placeholder: '+7…' }),
+    h('label', {}, 'Комментарий'), h('textarea', { id: 'comment', rows: 3 }));
+}
+
+async function checkout() {
+  try {
+    const r = await api('orders', 'POST', { lines: cartLines().map(l => ({ id: l.it.id, qty: l.qty })), phone: $('#phone')?.value, comment: $('#comment')?.value });
+    S.cart = {}; S.done = r; tg?.HapticFeedback?.notificationOccurred('success'); render();
+  } catch (e) { tg?.showAlert ? tg.showAlert(e.message) : alert(e.message); }
+}
+
+function resize(file) { return new Promise(res => { const img = new Image(); img.onload = () => { const k = Math.min(1, 700 / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', .8)); }; img.src = URL.createObjectURL(file); }); }
+
+function items() {
+  if (S.edit) { const e = S.edit;
+    return h('div', {},
+      h('label', {}, 'Название'), h('input', { id: 'f-name', value: e.name || '' }),
+      h('label', {}, 'Описание'), h('textarea', { id: 'f-desc', rows: 4 }, e.description || ''),
+      h('label', {}, 'Цена, ₽'), h('input', { id: 'f-price', type: 'number', min: 0, value: e.price ?? '' }),
+      h('label', {}, 'Фото'), h('input', { type: 'file', accept: 'image/*', onchange: async ev => { e.image = await resize(ev.target.files[0]); $('#prev').src = e.image; } }),
+      h('img', { id: 'prev', src: e.image || '', style: 'max-width:160px;border-radius:10px;margin:6px 0' }),
+      h('label', {}, h('input', { id: 'f-av', type: 'checkbox', style: 'width:auto;margin-right:8px', ...(e.available !== false ? { checked: '' } : {}) }), 'Показывать в каталоге'),
+      h('div', { style: 'display:flex;gap:8px;margin-top:12px' },
+        h('button', { class: 'p', onclick: async () => { try { await api('items', 'POST', { id: e.id, name: $('#f-name').value, description: $('#f-desc').value, price: $('#f-price').value, image: e.image || '', available: $('#f-av').checked }); S.items = (await api('items')).items; S.edit = null; render(); } catch (x) { alert(x.message); } } }, 'Сохранить'),
+        e.id ? h('button', { class: 'g', onclick: async () => { if (confirm('Удалить товар?')) { await api('items/' + e.id, 'DELETE'); S.items = (await api('items')).items; S.edit = null; render(); } } }, 'Удалить') : '',
+        h('button', { class: 'g', onclick: () => { S.edit = null; render(); } }, 'Отмена')));
+  }
+  return h('div', {}, h('button', { class: 'p', onclick: () => { S.edit = {}; render(); } }, '+ Добавить товар'),
+    S.items.map(i => h('div', { class: 'row', onclick: () => { S.edit = { ...i }; render(); } }, h('div', { class: 'n' }, h('b', {}, i.name), h('div', {}, money(i.price) + (i.available ? '' : ' · скрыт'))), '›')));
+}
+
+function orders() {
+  if (!S.orders.length) return h('div', { class: 'empty' }, 'Заказов пока нет');
+  return h('div', {}, S.orders.map(o => h('div', { class: 'row', style: 'display:block' },
+    h('b', {}, `№ ${o.number} · ${money(o.total)}`), h('div', {}, new Date(o.date).toLocaleString('ru-RU')),
+    o.rows.map(r => h('div', {}, `${r.name} × ${r.qty}`)),
+    h('small', {}, `${o.customer.name}${o.customer.username ? ' @' + o.customer.username : ''} · ${o.phone || 'без телефона'}`),
+    o.comment ? h('div', {}, o.comment) : '')));
+}
+
+function render() {
+  nav(); const bar = $('#bar');
+  const v = { shop, cart, items, orders }[S.tab]();
+  $('#app').replaceChildren(v);
+  const show = (S.tab === 'shop' && count()) || (S.tab === 'cart' && count() && !S.done);
+  bar.hidden = !show;
+  if (show) bar.replaceChildren(S.tab === 'shop'
+    ? h('button', { class: 'p', onclick: () => { S.tab = 'cart'; render(); } }, `Корзина · ${money(total())}`)
+    : h('button', { class: 'p', onclick: checkout }, `Оформить заказ · ${money(total())}`));
+}
+
+(async () => {
+  try { const r = await api('items'); S.items = r.items; S.isAdmin = r.isAdmin; render(); }
+  catch (e) { $('#app').replaceChildren(h('div', { class: 'err' }, e.message)); }
+})();
+</script>
+</body>
+</html>
